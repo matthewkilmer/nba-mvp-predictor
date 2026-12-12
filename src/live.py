@@ -110,28 +110,38 @@ def predict_live(model, live_df, top_n=5):
     ].reset_index(drop=True)
 
 
+# define helpers to save/load the raw nba.com pull as csv (csv avoids pickle/pandas version issues between machines)
+def snapshot_files(snapshot_path):
+    return (snapshot_path.replace('.pkl', '_players.csv'),
+            snapshot_path.replace('.pkl', '_teams.csv'))
+
+
+def save_snapshot(snapshot_path, player_raw, team_raw):
+    p_path, t_path = snapshot_files(snapshot_path)
+    os.makedirs(os.path.dirname(snapshot_path), exist_ok=True)
+    player_raw.to_csv(p_path, index=False)
+    team_raw.to_csv(t_path, index=False)
+
+
 # define a function that does everything: fetch, build features, predict
 # on failure it falls back to the last saved snapshot so the app doesn't go blank
-def get_live_predictions(model, snapshot_path, season=None, top_n=5):
+def get_live_predictions(model, snapshot_path, season=None, top_n=5, retries=1, timeout=25):
 
     season = season or get_current_season()
     fetched_at = datetime.now()
     from_snapshot = False
 
     try:
-        player_raw, team_raw = fetch_live_data(season)
+        player_raw, team_raw = fetch_live_data(season, retries=retries, timeout=timeout)
 
         # save raw snapshot for fallback
-        os.makedirs(os.path.dirname(snapshot_path), exist_ok=True)
-        player_raw.to_pickle(snapshot_path.replace('.pkl', '_players.pkl'))
-        team_raw.to_pickle(snapshot_path.replace('.pkl', '_teams.pkl'))
+        save_snapshot(snapshot_path, player_raw, team_raw)
 
     except RuntimeError:
-        p_path = snapshot_path.replace('.pkl', '_players.pkl')
-        t_path = snapshot_path.replace('.pkl', '_teams.pkl')
+        p_path, t_path = snapshot_files(snapshot_path)
         if not (os.path.exists(p_path) and os.path.exists(t_path)):
             raise
-        player_raw, team_raw = pd.read_pickle(p_path), pd.read_pickle(t_path)
+        player_raw, team_raw = pd.read_csv(p_path), pd.read_csv(t_path)
         fetched_at = datetime.fromtimestamp(os.path.getmtime(p_path))
         from_snapshot = True
 

@@ -12,3 +12,6 @@ __pycache__/
 *.pyc
 # live snapshot cache
 data/live/
+
+refresh_log.txt
+freeze_old.txt
