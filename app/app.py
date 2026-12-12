@@ -8,6 +8,7 @@ import matplotlib.pyplot as plt
 import joblib
 from PIL import Image
 import os
+import sys
 import requests
 from io import BytesIO
 from datetime import datetime
@@ -23,6 +24,13 @@ st.set_page_config(
 # get app and root directory
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(APP_DIR)
+
+# add src folder to path to use live prediction functions
+sys.path.append(os.path.join(ROOT_DIR, 'src'))
+from live import get_live_predictions as fetch_live_predictions, get_current_season
+
+# where the last successful nba.com pull is cached (fallback if nba.com is unreachable)
+LIVE_SNAPSHOT_PATH = os.path.join(ROOT_DIR, 'data', 'live', 'snapshot.pkl')
 
 # load model and data
 @st.cache_resource
@@ -95,10 +103,11 @@ def get_historical_predictions(season):
     ].reset_index(drop=True)
 
 def display_predictions(predictions, is_historical=True):
-    
+
     # winner card at top
     winner = predictions.iloc[0]
-    
+    card_label = "🏆 PREDICTED MVP" if is_historical else "🏆 CURRENT MVP FRONT-RUNNER"
+
     st.markdown(f"""
         <div style="
             background: linear-gradient(135deg, #1D428A, #C8102E);
@@ -110,7 +119,7 @@ def display_predictions(predictions, is_historical=True):
             gap: 24px;
         ">
             <div>
-                <p style="color: #FFD700; font-size: 14px; margin: 0;">🏆 PREDICTED MVP</p>
+                <p style="color: #FFD700; font-size: 14px; margin: 0;">{card_label}</p>
                 <h1 style="color: white; margin: 0;">{winner['PLAYER_NAME']}</h1>
                 <p style="color: white; margin: 0;">{winner['TEAM_NAME']}</p>
                 <p style="color: #FFD700; font-size: 24px; margin: 0;">
@@ -164,15 +173,48 @@ def display_predictions(predictions, is_historical=True):
         
         st.divider()
 
-def get_live_predictions():
-    month = datetime.now().month
-    if not (month >= 10 or month <= 6):
-        return None
-
 def is_season_active():
     month = datetime.now().month
     # NBA season runs roughly October through June
     return month >= 10 or month <= 6
+
+# pull fresh stats from nba.com at most once an hour (cached across all app users)
+@st.cache_data(ttl=3600, show_spinner=False)
+def load_live_predictions(season):
+    return fetch_live_predictions(model, LIVE_SNAPSHOT_PATH, season=season)
+
+def show_live_predictions():
+    season = get_current_season()
+    season_label = f"{season - 1}-{str(season)[-2:]}"
+
+    try:
+        with st.spinner("Pulling latest stats from NBA.com..."):
+            result = load_live_predictions(season)
+    except Exception as e:
+        st.error(f"Couldn't load live stats for the {season_label} season. "
+                 f"NBA.com may be blocking requests or is temporarily down. ({e})")
+        return
+
+    predictions = result['predictions']
+    if predictions.empty:
+        st.warning(f"No players are eligible yet for the {season_label} season. "
+                   "Check back after teams have played a few more games.")
+        return
+
+    # season progress banner
+    games = result['games_played']
+    st.info(
+        f"📅 **{season_label} season** — teams have played about **{games} of 82 games** "
+        f"({games / 82:.0%}). Stats are projected to an 82-game pace so they're comparable "
+        f"to the full seasons the model was trained on. "
+        f"Last updated {result['fetched_at']:%b %d, %Y %I:%M %p}."
+    )
+    if result['from_snapshot']:
+        st.warning("NBA.com couldn't be reached, so this is the most recent saved snapshot.")
+    if games < 15:
+        st.caption("⚠️ Very early in the season — small samples make these predictions noisy.")
+
+    display_predictions(predictions, is_historical=False)
 
 def show_predictions():
     st.title("🔮 MVP Predictions")
@@ -188,17 +230,15 @@ def show_predictions():
         season_options = ['Current Season (Live)'] + TEST_SEASONS[::-1]
         selected_season = st.selectbox("Select Season", season_options)
 
-        st.info("📊 Historical predictions shown for 2024-2026 only (Predictions from 2000-2003 would be subject to data leakage!)")
+        st.info("📊 Historical predictions shown for 2024-2026 only (Predictions from 2000-2023 would be subject to data leakage!)")
     
     if selected_season == 'Current Season (Live)':
-        predictions = get_live_predictions()
-        if predictions is None:
+        if not is_season_active():
             st.warning("🏀 Live predictions unavailable — NBA season hasn't started yet. Check back in October!")
-            return  # stop execution here, don't call display_predictions
+            return
+        show_live_predictions()
     else:
-        predictions = get_historical_predictions(selected_season)
-    
-    display_predictions(predictions)
+        display_predictions(get_historical_predictions(selected_season))
 
 def show_feature_importance():
     fig, ax = plt.subplots(figsize=(10, 6))

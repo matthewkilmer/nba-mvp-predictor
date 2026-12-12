@@ -10,3 +10,5 @@ data/raw/
 # python cache
 __pycache__/
 *.pyc
+# live snapshot cache
+data/live/
