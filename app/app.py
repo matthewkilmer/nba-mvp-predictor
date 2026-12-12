@@ -9,6 +9,7 @@ import joblib
 from PIL import Image
 import os
 import sys
+import base64
 import requests
 from io import BytesIO
 from datetime import datetime
@@ -64,6 +65,11 @@ st.markdown("""
         background-color: #1D428A;
     }
     
+    /* tab labels */
+    .stTabs [data-baseweb="tab"] {
+        color: #cfd8e3;
+    }
+
     /* metric cards */
     [data-testid="stMetric"] {
         background-color: #16213e;
@@ -73,6 +79,18 @@ st.markdown("""
     }
     </style>
 """, unsafe_allow_html=True)
+
+# render a matplotlib figure by embedding it in the page as a base64 png
+# (st.pyplot serves images through a media endpoint that can break on streamlit cloud)
+def show_fig(fig):
+    buf = BytesIO()
+    fig.savefig(buf, format='png', dpi=130, bbox_inches='tight', facecolor=fig.get_facecolor())
+    plt.close(fig)
+    encoded = base64.b64encode(buf.getvalue()).decode()
+    st.markdown(
+        f'<img src="data:image/png;base64,{encoded}" style="width:100%; height:auto;">',
+        unsafe_allow_html=True
+    )
 
 # sidebar navigation
 with st.sidebar:
@@ -230,7 +248,7 @@ def show_predictions():
         season_options = ['Current Season (Live)'] + TEST_SEASONS[::-1]
         selected_season = st.selectbox("Select Season", season_options)
 
-        st.info("📊 Historical predictions shown for 2024-2026 only (Predictions from 2000-2023 would be subject to data leakage!)")
+        st.info("📊 Historical predictions shown for 2024-2026 only (Predictions from 2000-2003 would be subject to data leakage!)")
     
     if selected_season == 'Current Season (Live)':
         if not is_season_active():
@@ -255,7 +273,7 @@ def show_feature_importance():
     ax.spines['top'].set_visible(False)
     ax.spines['right'].set_visible(False)
     
-    st.pyplot(fig)
+    show_fig(fig)
 
 def show_model_performance():
     
@@ -343,7 +361,7 @@ def show_predicted_vs_actual():
     for spine in ax.spines.values():
         spine.set_color('white')
     
-    st.pyplot(fig)
+    show_fig(fig)
     st.caption("Only players who received MVP votes are shown. Points closer to the diagonal line indicate more accurate predictions.")
 
 def show_insights():
@@ -402,7 +420,7 @@ def show_historical():
     for spine in ax.spines.values():
         spine.set_color('white')
     
-    st.pyplot(fig)
+    show_fig(fig)
     st.caption("🔴 Red bars indicate out-of-sample test seasons (2024-2026)")
     
     st.divider()
